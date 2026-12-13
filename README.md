@@ -24,11 +24,23 @@ truth_rule: live systemctl status frame-organ.service + :18085/health + :18086/m
 
 FRAME is the independent observer of the arifOS federation: it baselines organs and shared agentic services, probes live runtime state, detects drift and trends, collects unified rejection telemetry, and cross-checks consumer file paths against claims. *Measurement without a reference frame is just numbers.*
 
-[![Observer organ · not a judge](https://img.shields.io/badge/tier-observer__organ-6b7280.svg)](#role-invariant)
-[![Health probe :18085](https://img.shields.io/badge/health-probe_--_18085-6ea8fe.svg)](http://127.0.0.1:18085/health)
-[![MCP :18086 · 10 tools](https://img.shields.io/badge/MCP-%3A18086%2Fmcp%20(10%20tools)-4fd1c5.svg)](#mcp-surface-18086mcp)
-[![Authority: OBSERVE_ONLY](https://img.shields.io/badge/authority-OBSERVE__ONLY-amber.svg)](#role-invariant)
-[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](./LICENSE)
+**Declared role** [![Observer organ](https://img.shields.io/badge/tier-observer__organ-6b7280?style=flat-square)](#role-invariant) [![Authority: OBSERVE_ONLY](https://img.shields.io/badge/authority-OBSERVE__ONLY-amber?style=flat-square)](#role-invariant) [![License](https://img.shields.io/github/license/ariffazil/FRAME?style=flat-square)](./LICENSE) [![Python](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fariffazil%2FFRAME%2Fmaster%2Fpyproject.toml&query=%24.project.requires-python&label=python&style=flat-square)](./pyproject.toml)
+
+**Checked by machines** [![uv lock](https://img.shields.io/github/actions/workflow/status/ariffazil/FRAME/ci-uv-lock-invariant.yml?branch=master&label=uv%20lock&style=flat-square)](https://github.com/ariffazil/FRAME/actions/workflows/ci-uv-lock-invariant.yml) [![Issues](https://img.shields.io/github/issues/ariffazil/FRAME?style=flat-square)](https://github.com/ariffazil/FRAME/issues) [![Pull requests](https://img.shields.io/github/issues-pr/ariffazil/FRAME?style=flat-square)](https://github.com/ariffazil/FRAME/pulls)
+
+**Repository activity** [![Last commit](https://img.shields.io/github/last-commit/ariffazil/FRAME/master?style=flat-square)](https://github.com/ariffazil/FRAME/commits/master) [![Commits per month](https://img.shields.io/github/commit-activity/m/ariffazil/FRAME?style=flat-square)](https://github.com/ariffazil/FRAME/commits/master) [![Top language](https://img.shields.io/github/languages/top/ariffazil/FRAME?style=flat-square)](https://github.com/ariffazil/FRAME) [![Repo size](https://img.shields.io/github/repo-size/ariffazil/FRAME?style=flat-square)](https://github.com/ariffazil/FRAME) [![Contributors](https://img.shields.io/github/contributors/ariffazil/FRAME?style=flat-square)](https://github.com/ariffazil/FRAME/graphs/contributors) [![Forks](https://img.shields.io/github/forks/ariffazil/FRAME?style=flat-square)](https://github.com/ariffazil/FRAME/forks) 
+
+<sub>Declared-role badges state a design limit, not a measurement. The rest are read live from GitHub or the badge service. Red and grey stay visible on purpose. The live tool and chamber counts are in [Current verified state](#current-verified-state); they are not badges because nothing generates them yet.</sub>
+
+## In 30 seconds
+
+| | |
+|---|---|
+| **The problem** | A federation of AI organs that only reports on itself cannot be trusted. Something outside has to look. |
+| **What FRAME does** | It watches the other organs from outside: probes them, compares against a baseline, tracks drift and records evidence. It never judges and never changes anything. |
+| **Who decides** | arifOS judges. FRAME's output is evidence, never a verdict. |
+| **Try it** | `curl -s http://127.0.0.1:18085/health` on the host (read-only). |
+| **What is not proven yet** | How accurate drift detection is, and whether alerts reach a human. See [What is not yet proven](#what-is-not-yet-proven). |
 
 > ### Role invariant
 > **Its output is evidence, never a verdict.** FRAME observes from outside and reports; it never adjudicates, never executes mutations, and never rewrites VAULT999 (read-only witness checks only).
@@ -82,6 +94,18 @@ Read-only. Operator surfaces: `make health` · `make probe` · `systemctl status
 4. **Alert & report** — suppress noisy duplicates and emit structured health briefs (`/frame/alert`, `/frame/report`).
 5. **Witness & rejections** — compare consumer paths vs truth files, verify atomic file/JSON claims, and aggregate rejection telemetry (`/frame/witness/*`, `/frame/rejections/*`).
 
+## Where FRAME sits in the loop
+
+The federation loop is: human purpose, arifOS judges, [A-FORGE](https://github.com/ariffazil/A-FORGE#the-loop-with-arifos) executes, reality changes, then something checks what happened. FRAME is the part that looks from outside.
+
+| What FRAME can show | Observed 2026-12-13 | What it cannot show |
+|---|---|---|
+| Each organ answers its health endpoint | 15 targets: 13 healthy, 2 degraded, 0 down | That the action achieved its intended outcome |
+| A-FORGE gateway and sense port are up | `aforge` and `aforge_mcp` both healthy | That an execution was bound to a real `SEAL` verdict |
+| Drift against a stored baseline | Baseline from `2026-08-06`, 10 entries | Drift in anything not in the baseline |
+
+So FRAME closes the "is it alive and unchanged" part of the loop. Checking that consequences matched expectations belongs to [CHRON](https://github.com/ariffazil/CHRON), and judging belongs to [arifOS](https://github.com/ariffazil/arifOS#how-the-federation-works).
+
 ## MCP Surface (`:18086/mcp`)
 
 | Tool | Chamber / Source | Read-Only | Purpose |
@@ -99,14 +123,14 @@ Read-only. Operator surfaces: `make health` · `make probe` · `systemctl status
 
 ## Current verified state
 
-**Observed at `2026-11-18T07:29:53Z`** — method: `curl -s http://127.0.0.1:18085/health`, `/frame/probe`, and MCP `tools/list` on `:18086/mcp`.
+**HTTP probe re-measured `2026-12-13`; MCP tool count last measured `2026-11-18` (not re-measured today)** — method: `curl -s http://127.0.0.1:18085/health`, `/frame/probe`, and MCP `tools/list` on `:18086/mcp`.
 
 | Fact | Value |
 |---|---|
 | HTTP Service | `ok` · `frame-organ.service` (`127.0.0.1:18085`) · version `1.0.0` |
 | MCP Service | `active` · `frame-mcp.service` (`127.0.0.1:18086/mcp`, FastMCP `2026.11.18`) · `10` read-only tools |
 | Chambers | `9/9` active (`baseline`, `probe`, `compare`, `trend`, `alert`, `report`, `rsi_verify`, `rejection`, `witness`) + `/frame/gate/web-preflight` |
-| Tracked Surfaces | `14` (`9` healthy, `5` degraded fail-closed, `0` down at sample time; `383.77 ms`) |
+| Tracked Surfaces | `15` (`13` healthy, `2` degraded, `0` down at sample time, 2026-12-13: `arifos` and `geox` reported degraded; `aforge` and `aforge_mcp` healthy) |
 | Mutations performed | `0` — `OBSERVE_ONLY`; evidence only |
 
 Dynamic state is generated by probe. **If this section conflicts with the live endpoint, the endpoint wins.**
