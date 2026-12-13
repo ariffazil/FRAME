@@ -127,7 +127,7 @@ PYTHONPATH=src pytest -v tests/
 
 GNU AGPL-3.0 — arifOS Federation. Sovereign: **Muhammad Arif bin Fazil** (F13 SOVEREIGN). *DITEMPA BUKAN DIBERI — Truth must cool before it rules.*
 
-<!-- FEDERATION-STANDARD v2026-11-18 START :: agentic alignment :: source: live probes + codebase -->
+<!-- FEDERATION-STANDARD v2026-12-13 START :: 333-AGI federation alignment :: source: earlier audit rows kept as written + live probes 2026-12-13 :: previous: v2026-11-18 agentic alignment :: source: live probes + codebase -->
 ## Federation Identity
 | Field | Value |
 |---|---|
@@ -138,7 +138,10 @@ GNU AGPL-3.0 — arifOS Federation. Sovereign: **Muhammad Arif bin Fazil** (F13 
 | Live (probe `2026-11-18T07:29Z`) | UP (`14` targets probed; `9/9` chambers active; `10` MCP tools) |
 | Public MCP | — (loopback `:18086/mcp`) |
 | Machine claims | [`claims.json`](./claims.json) |
-<!-- FEDERATION-STANDARD v2026-11-18 END -->
+| Federation overview | The whole federation in plain language: [arifOS README](https://github.com/ariffazil/arifOS/blob/main/README.md), section "One federation, distinct responsibilities". The ratified boundaries are in [FEDERATION_CONTRACT.md](https://github.com/ariffazil/arifOS/blob/main/FEDERATION_CONTRACT.md). |
+| Agent discovery (A2A) | https://aaa.arif-fazil.com/.well-known/agent.json - AAA owns the federation's single discovery card; no component publishes a competing copy |
+| Flow graph | [FEDERATION_CONTRACT.md](https://github.com/ariffazil/arifOS/blob/main/FEDERATION_CONTRACT.md) section 4 authority chain and section 2 organ map (ratified, public). The older link to AAA's own mirror was not publicly readable (checked 2026-12-13). |
+<!-- FEDERATION-STANDARD v2026-12-13 END -->
 
 ---
 
