@@ -34,6 +34,7 @@ DEFAULT_BASELINE = {
         "chron": {"health": "healthy", "latency_ms": 25, "tools": 24},
         "litellm": {"health": "healthy", "latency_ms": 20},
         "agentic_tools": {"health": "healthy", "latency_ms": 250, "tools": 8},
+        "arifflow_mcp": {"health": "healthy", "latency_ms": 25},
     },
     "floors": {
         "f1_amanah": {"violations": 0, "holds": 0},
@@ -45,8 +46,8 @@ DEFAULT_BASELINE = {
         "f13_sovereign": {"vetoes": 0},
     },
     "federation": {
-        "total_organs": 14,
-        "expected_organs_up": 14,
+        "total_organs": 15,
+        "expected_organs_up": 15,
         "avg_fq": 1.0,
         "avg_latency_ms": 50,
     },
