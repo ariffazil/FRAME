@@ -3,6 +3,7 @@ FRAME — Chamber 3: COMPARE
 Diff current probe results against baseline. Compute drift vectors.
 """
 
+import os
 import time
 from typing import Optional
 
@@ -10,6 +11,16 @@ from pydantic import BaseModel
 
 from .baseline import get_baseline, get_organ_baseline
 from .probe import FederationProbe, OrganProbe
+
+
+def _is_high_host_load() -> bool:
+    """True when 1-min load average exceeds 2x CPU count (contention vs organ decay)."""
+    try:
+        load1 = os.getloadavg()[0]
+        cpus = os.cpu_count() or 1
+        return load1 > max(cpus * 2.0, 4.0)
+    except Exception:
+        return False
 
 
 class DriftSignal(BaseModel):
@@ -29,7 +40,9 @@ class DriftReport(BaseModel):
     overall_verdict: str  # "STABLE" | "DRIFTING" | "DEGRADING" | "CRITICAL"
 
 
-def compare_organ(probe: OrganProbe) -> list[DriftSignal]:
+def compare_organ(
+    probe: OrganProbe, high_load: Optional[bool] = None
+) -> list[DriftSignal]:
     """Compare a single organ probe against its baseline."""
     signals = []
     baseline = get_organ_baseline(probe.organ)
@@ -52,9 +65,13 @@ def compare_organ(probe: OrganProbe) -> list[DriftSignal]:
             )
         )
 
-    # Latency drift
+    # Latency drift (downgrade healthy HTTP 200 spikes under host load contention)
     bl_lat = baseline.get("latency_ms", 0)
     if bl_lat > 0 and probe.latency_ms > max(bl_lat * 3, 250.0):
+        contention = (
+            (_is_high_host_load() if high_load is None else high_load)
+            and probe.healthy
+        )
         signals.append(
             DriftSignal(
                 organ=probe.organ,
@@ -62,8 +79,8 @@ def compare_organ(probe: OrganProbe) -> list[DriftSignal]:
                 baseline_value=str(bl_lat),
                 current_value=str(probe.latency_ms),
                 drift_delta=f"+{probe.latency_ms - bl_lat:.0f}ms",
-                severity="HIGH",
-                trend="DECAYING",
+                severity="MEDIUM" if contention else "HIGH",
+                trend="LOAD_CONTENTION" if contention else "DECAYING",
             )
         )
 
@@ -73,9 +90,10 @@ def compare_organ(probe: OrganProbe) -> list[DriftSignal]:
 def compare_federation(probe: FederationProbe) -> DriftReport:
     """Compare full federation probe against all baselines."""
     all_signals = []
+    high_load = _is_high_host_load()
 
     for organ_probe in probe.organs:
-        signals = compare_organ(organ_probe)
+        signals = compare_organ(organ_probe, high_load=high_load)
         all_signals.extend(signals)
 
     # FQ drift

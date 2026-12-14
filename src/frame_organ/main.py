@@ -33,10 +33,16 @@ from .probe import probe_federation, probe_organ
 from .compare import compare_federation
 from .trend import append_trend, get_federation_trend, TrendPoint
 from .rsi_verify import verify_monotonicity
-from .alert import escalate_drift
+from .alert import escalate_drift, publish_drift_event
 from .report import generate_report
 from .rejection import load_rejections, get_rejection_summary
-from .witness import action_witness, capture_target_snapshot, claims_witness, consumption_witness, path_witness
+from .witness import (
+    action_witness,
+    capture_target_snapshot,
+    claims_witness,
+    consumption_witness,
+    path_witness,
+)
 from .config import FRAME_PORT, FRAME_HOST, FRAME_LOG_LEVEL
 
 
@@ -44,7 +50,9 @@ from .config import FRAME_PORT, FRAME_HOST, FRAME_LOG_LEVEL
 async def lifespan(app: FastAPI):
     """Startup: load baseline. Shutdown: no-op."""
     load_baseline()
-    print(f"FRAME organ: baseline loaded, {len(get_baseline().get('organs', {}))} organs tracked")
+    print(
+        f"FRAME organ: baseline loaded, {len(get_baseline().get('organs', {}))} organs tracked"
+    )
     yield
 
 
@@ -100,7 +108,9 @@ async def frame_baseline_organ(organ: str):
     """Baseline for a specific organ."""
     bl = get_organ_baseline(organ)
     if not bl:
-        return JSONResponse(status_code=404, content={"error": f"organ '{organ}' not in baseline"})
+        return JSONResponse(
+            status_code=404, content={"error": f"organ '{organ}' not in baseline"}
+        )
     return {organ: bl}
 
 
@@ -118,9 +128,12 @@ async def frame_baseline_update(organ: str, metrics: dict):
 async def frame_probe():
     """Probe all federation organs and return live health snapshot."""
     result = await probe_federation()
+    drift = compare_federation(result)
 
     # Append to trend log
-    fq_val = result.fq.get("quotient") if result.fq and isinstance(result.fq, dict) else None
+    fq_val = (
+        result.fq.get("quotient") if result.fq and isinstance(result.fq, dict) else None
+    )
     append_trend(
         TrendPoint(
             timestamp=result.timestamp,
@@ -128,13 +141,42 @@ async def frame_probe():
             fq=fq_val,
             organs_up=result.healthy_organs,
             organs_total=result.total_organs,
-            avg_latency_ms=sum(o.latency_ms for o in result.organs) / max(len(result.organs), 1),
-            drift_count=0,
+            avg_latency_ms=sum(o.latency_ms for o in result.organs)
+            / max(len(result.organs), 1),
+            drift_count=drift.total_drifts,
             verdict=result.fq.get("verdict", "UNKNOWN")
             if result.fq and isinstance(result.fq, dict)
             else "UNKNOWN",
         )
     )
+
+    if drift.total_drifts > 0:
+        await publish_drift_event(drift)
+
+    # Flow-wire (2026-12-08): this measurement cycle IS the organ's work — emit it
+    # to arifFlow so metabolism sees FRAME, not just prose about FRAME.
+    try:
+        from .flow_emit import emit_flow
+
+        emit_flow(
+            actor_id="frame",
+            step_type="Verify",
+            summary=f"frame probe cycle: {result.healthy_organs}/{result.total_organs} organs up",
+            evidence={
+                "endpoint": "/frame/probe",
+                "organs_up": result.healthy_organs,
+                "organs_total": result.total_organs,
+                "fq_quotient": fq_val,
+                "fq_verdict": result.fq.get("verdict")
+                if isinstance(result.fq, dict)
+                else None,
+            },
+            organ="frame",
+            intent_reason="FRAME measurement cycle — federation state observed, trend appended",
+            stable_keys=("endpoint", "organs_up", "organs_total", "fq_verdict"),
+        )
+    except Exception:
+        pass
 
     return result.model_dump()
 
@@ -146,10 +188,11 @@ async def frame_probe_organ(organ: str):
 
     port = ORGAN_PORTS.get(organ)
     if not port:
-        return JSONResponse(status_code=404, content={"error": f"organ '{organ}' not in topology"})
+        return JSONResponse(
+            status_code=404, content={"error": f"organ '{organ}' not in topology"}
+        )
     result = await probe_organ(organ, port)
     return result.model_dump()
-
 
 
 # ── OBSERVER DOCTRINE HARDENING (2026-08-15, external audit) ────────
@@ -167,10 +210,17 @@ def _observe(payload: dict) -> dict:
     payload["verdict_source"] = None
     try:
         from .baseline import load_baseline
-        est = (load_baseline() or {}).get("updated_at") or (load_baseline() or {}).get("established_at", "")
+
+        est = (load_baseline() or {}).get("updated_at") or (load_baseline() or {}).get(
+            "established_at", ""
+        )
         if est:
-            age_days = (_dt.datetime.now(_dt.timezone.utc)
-                        - _dt.datetime.strptime(est, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=_dt.timezone.utc)).days
+            age_days = (
+                _dt.datetime.now(_dt.timezone.utc)
+                - _dt.datetime.strptime(est, "%Y-%m-%dT%H:%M:%SZ").replace(
+                    tzinfo=_dt.timezone.utc
+                )
+            ).days
             payload["baseline_age_days"] = age_days
             payload["baseline_stale"] = age_days > BASELINE_STALE_AFTER_DAYS
     except Exception:
@@ -186,6 +236,26 @@ async def frame_drift():
     """Run a full federation probe and compare against baselines."""
     probe = await probe_federation()
     drift = compare_federation(probe)
+    # Flow-wire: the baseline comparison IS the organ's product — emit it to arifFlow.
+    try:
+        from .flow_emit import emit_flow
+
+        emit_flow(
+            actor_id="frame",
+            step_type="Verify",
+            summary=f"frame drift compare: {probe.healthy_organs}/{probe.total_organs} organs up vs baseline ({drift.overall_verdict})",
+            evidence={
+                "endpoint": "/frame/drift",
+                "organs_up": probe.healthy_organs,
+                "organs_total": probe.total_organs,
+                "drift_verdict": drift.overall_verdict,
+            },
+            organ="frame",
+            intent_reason="FRAME drift chamber — live probe compared against baseline",
+            stable_keys=("endpoint", "organs_up", "organs_total", "drift_verdict"),
+        )
+    except Exception:
+        pass
     return _observe(drift.model_dump())
 
 
@@ -221,11 +291,14 @@ async def frame_alert():
     """Run drift detection and escalate via SIGNAL if thresholds exceeded."""
     probe = await probe_federation()
     drift = compare_federation(probe)
+    await publish_drift_event(drift)
     alert_result = await escalate_drift(drift)
-    return _observe({
-        "drift": drift.model_dump(),
-        "alert": alert_result,
-    })
+    return _observe(
+        {
+            "drift": drift.model_dump(),
+            "alert": alert_result,
+        }
+    )
 
 
 # ── Chamber 6: Report ──────────────────────────────────────────────
@@ -249,7 +322,6 @@ async def frame_report(period: str = "daily"):
 async def frame_report_default():
     """Default: daily report."""
     return await frame_report("daily")
-
 
 
 # ── Chamber 8: Pre-Flight Web Gate (Fix 2) ────────────────────────
@@ -292,16 +364,26 @@ async def frame_rejections(
     """
     summary = get_rejection_summary(hours=hours)
     events = load_rejections(
-        limit=limit, organ=organ, source=source, severity=severity,
+        limit=limit,
+        organ=organ,
+        source=source,
+        severity=severity,
         since=(
             _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=hours)
         ).isoformat(),
     )
-    return _observe({
-        "summary": summary.model_dump(),
-        "filtered_events": events,
-        "filters": {"hours": hours, "organ": organ, "source": source, "severity": severity},
-    })
+    return _observe(
+        {
+            "summary": summary.model_dump(),
+            "filtered_events": events,
+            "filters": {
+                "hours": hours,
+                "organ": organ,
+                "source": source,
+                "severity": severity,
+            },
+        }
+    )
 
 
 @app.get("/frame/rejections/summary")
@@ -351,8 +433,14 @@ async def frame_witness_action(request: Request):
     """Per-action witness: match independent target observation with action_id,
     kernel_verdict, and executor_receipt_id."""
     body = await request.json()
-    if not isinstance(body, dict) or not body.get("action_id") or not body.get("target_path"):
-        return JSONResponse(status_code=422, content={"error": "action_id and target_path are required"})
+    if (
+        not isinstance(body, dict)
+        or not body.get("action_id")
+        or not body.get("target_path")
+    ):
+        return JSONResponse(
+            status_code=422, content={"error": "action_id and target_path are required"}
+        )
     res = action_witness(
         action_id=str(body["action_id"]),
         target_path=str(body["target_path"]),

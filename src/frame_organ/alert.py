@@ -3,10 +3,68 @@ FRAME — Chamber 5: ALERT
 Threshold-based escalation. Routes drift events to SIGNAL kabarkan.
 """
 
+import asyncio
+import hashlib
+import json
+import os
+import time
+
 import httpx
 
 from .compare import DriftReport, DriftSignal
 from .config import SIGNAL_URL, PROBE_TIMEOUT_SECONDS
+
+_SEVERITY_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "NONE": 4}
+ALERT_STATE_PATH = "/var/lib/frame/alert_state.json"  # ReadWritePaths-sanctioned (ProtectHome blocks /root)
+
+
+def _sort_signals(signals: list[DriftSignal]) -> list[DriftSignal]:
+    """Order signals most-severe first so CRITICAL root causes are never truncated."""
+    return sorted(
+        signals,
+        key=lambda s: (_SEVERITY_ORDER.get(s.severity, 9), s.organ, s.metric),
+    )
+
+
+async def publish_drift_event(
+    report: DriftReport,
+    host: str = "127.0.0.1",
+    port: int = 4222,
+    subject: str = "arifOS.frame.drift",
+) -> dict:
+    """Best-effort NATS PUB for drift events (fail-open, 1s timeout, zero extra deps)."""
+    if report.overall_verdict == "STABLE" and report.total_drifts == 0:
+        return {"published": False, "reason": "stable_no_event"}
+    ordered = _sort_signals(report.signals)
+    payload = json.dumps(
+        {
+            "source": "frame",
+            "timestamp": report.timestamp,
+            "overall_verdict": report.overall_verdict,
+            "total_drifts": report.total_drifts,
+            "top_signals": [s.model_dump() for s in ordered[:5]],
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+    try:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(host, port), timeout=1.0
+        )
+        try:
+            await asyncio.wait_for(reader.readline(), timeout=1.0)
+            frame = (
+                b'CONNECT {"verbose":false,"pedantic":false,"name":"frame-organ"}\r\n'
+                + f"PUB {subject} {len(payload)}\r\n".encode("ascii")
+                + payload
+                + b"\r\n"
+            )
+            writer.write(frame)
+            await asyncio.wait_for(writer.drain(), timeout=1.0)
+        finally:
+            writer.close()
+        return {"published": True, "subject": subject, "bytes": len(payload)}
+    except Exception as exc:
+        return {"published": False, "error": str(exc)[:120]}
 
 
 async def escalate_drift(report: DriftReport) -> dict:
@@ -14,40 +72,51 @@ async def escalate_drift(report: DriftReport) -> dict:
     if report.overall_verdict == "STABLE":
         return {"sent": False, "reason": "stable_no_alert"}
 
-    # SUPPRESS chamber (2026-08-15, observer-fatigue hardening):
-    # identical drift signature collapses to one alert per 24h window.
-    import json as _json
-    import os as _os
-    import time as _time
-    state_path = "/var/lib/frame/alert_state.json"  # ReadWritePaths-sanctioned (ProtectHome blocks /root)
-    key = f"DRIFT_INCIDENT_{report.overall_verdict}"
-    now = _time.time()
+    ordered_signals = _sort_signals(report.signals)
+    sig_str = "|".join(f"{s.organ}:{s.metric}:{s.severity}" for s in ordered_signals)
+    sig_hash = hashlib.sha256(sig_str.encode("utf-8")).hexdigest()[:12]
+
+    # SUPPRESS chamber (2026-08-15, observer-fatigue hardening; 2026-12-14 signature-scoped):
+    # identical drift signature collapses to one alert per 24h window, while a
+    # genuinely new organ-down or drift transition still fires immediately.
+    state_path = ALERT_STATE_PATH
+    key = f"DRIFT_INCIDENT_{report.overall_verdict}:{sig_hash}"
+    now = time.time()
     try:
-        state = _json.load(open(state_path)) if _os.path.exists(state_path) else {}
+        with open(state_path) as fh:
+            state = json.load(fh) if os.path.exists(state_path) else {}
     except Exception:
         state = {}
-    if state.get("key") == key and now - state.get("ts", 0) < 86400:
-        return {"sent": False, "reason": "suppressed_duplicate_24h", "severity": "CRITICAL" if report.overall_verdict == "CRITICAL" else "HIGH"}
-    try:
-        _os.makedirs(_os.path.dirname(state_path), exist_ok=True)
-        _json.dump({"key": key, "ts": now}, open(state_path, "w"))
-    except Exception:
-        pass
 
+    has_organ_down = any(
+        s.severity == "CRITICAL" and s.metric == "health" for s in ordered_signals
+    )
     severity = "MEDIUM"
     is_breach = False
     requires_sovereign = False
 
-    if report.overall_verdict == "CRITICAL":
+    if report.overall_verdict == "CRITICAL" and has_organ_down:
         severity = "CRITICAL"
         requires_sovereign = True
-    elif report.overall_verdict == "DEGRADING":
+    elif report.overall_verdict in ("CRITICAL", "DEGRADING"):
+        # Operational drift (e.g. single-actor FQ drop or latency spike while organs
+        # still answer HTTP 200) must NOT page the sovereign as CRITICAL.
         severity = "HIGH"
+        requires_sovereign = False
 
-    # Build alert body
+    if state.get("key") == key and now - state.get("ts", 0) < 86400:
+        return {"sent": False, "reason": "suppressed_duplicate_24h", "severity": severity}
+    try:
+        os.makedirs(os.path.dirname(state_path), exist_ok=True)
+        with open(state_path, "w") as fh:
+            json.dump({"key": key, "ts": now}, fh)
+    except Exception:
+        pass
+
+    # Build alert body (severity-sorted so CRITICAL cause is always visible first)
     signal_lines = [
         f"- {s.organ}/{s.metric}: {s.current_value} (was {s.baseline_value}) [{s.severity}]"
-        for s in report.signals[:5]
+        for s in ordered_signals[:5]
     ]
     body = f"Drift detected: {report.total_drifts} signals\n" + "\n".join(signal_lines)
 

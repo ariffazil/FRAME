@@ -231,3 +231,109 @@ def test_baseline_coverage_and_trend_gaps(tmp_path, monkeypatch):
     assert len(gaps) == 1
     assert max_gap == 3300.0
     assert status == "CAUTION"
+
+
+@pytest.mark.asyncio
+async def test_alert_sorts_critical_first_and_only_pages_human_on_organ_down(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(alert, "ALERT_STATE_PATH", str(tmp_path / "alert_state.json"))
+    posted = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json as _json
+
+        posted.append(_json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, json={"sent": True})
+
+    transport = httpx.MockTransport(handler)
+    real_async_client = httpx.AsyncClient
+
+    class MockClient(real_async_client):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(alert.httpx, "AsyncClient", MockClient)
+
+    # 5 HIGH latency signals followed by 1 CRITICAL arifflow/fq signal (no organ down)
+    signals = [
+        compare.DriftSignal(
+            organ=f"organ{i}",
+            metric="latency_ms",
+            baseline_value="50.0",
+            current_value="400.0",
+            drift_delta="+350ms",
+            severity="HIGH",
+            trend="DECAYING",
+        )
+        for i in range(5)
+    ] + [
+        compare.DriftSignal(
+            organ="arifflow",
+            metric="fq",
+            baseline_value="0.391",
+            current_value="0.04",
+            drift_delta="-0.351",
+            severity="CRITICAL",
+            trend="DECAYING",
+        )
+    ]
+    report = compare.DriftReport(
+        timestamp="2026-12-14T00:00:00Z",
+        total_drifts=len(signals),
+        signals=signals,
+        overall_verdict="CRITICAL",
+    )
+    res = await alert.escalate_drift(report)
+    assert res["sent"] is True
+    assert len(posted) == 1
+    assert posted[0]["requires_sovereign"] is False
+    assert posted[0]["severity"] == "HIGH"
+    # CRITICAL signal must appear FIRST, not truncated behind 5 HIGH signals
+    first_signal_line = posted[0]["body"].splitlines()[1]
+    assert "arifflow/fq" in first_signal_line
+    assert "[CRITICAL]" in first_signal_line
+
+    # A new organ-down CRITICAL event must bypass FQ suppression and page sovereign
+    down_report = compare.DriftReport(
+        timestamp="2026-12-14T00:01:00Z",
+        total_drifts=1,
+        signals=[
+            compare.DriftSignal(
+                organ="wealth",
+                metric="health",
+                baseline_value="healthy",
+                current_value="down",
+                drift_delta="DOWN",
+                severity="CRITICAL",
+                trend="DECAYING",
+            )
+        ],
+        overall_verdict="CRITICAL",
+    )
+    res2 = await alert.escalate_drift(down_report)
+    assert res2["sent"] is True
+    assert posted[1]["requires_sovereign"] is True
+    assert posted[1]["severity"] == "CRITICAL"
+
+
+def test_compare_organ_downgrades_healthy_latency_under_high_host_load(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(baseline, "BASELINE_FILE", str(tmp_path / "baseline.json"))
+    monkeypatch.setattr(baseline, "BASELINE_DIR", str(tmp_path))
+    baseline.baseline.clear()
+    baseline.load_baseline()
+    baseline.update_organ_baseline("fed", {"health": "healthy", "latency_ms": 10.0})
+
+    monkeypatch.setattr(compare.os, "getloadavg", lambda: (32.0, 20.0, 15.0))
+    monkeypatch.setattr(compare.os, "cpu_count", lambda: 8)
+
+    slow_healthy = probe.OrganProbe(
+        organ="fed", port=7074, healthy=True, latency_ms=400.0, status="healthy"
+    )
+    sigs = compare.compare_organ(slow_healthy)
+    assert len(sigs) == 1
+    assert sigs[0].severity == "MEDIUM"
+    assert sigs[0].trend == "LOAD_CONTENTION"
