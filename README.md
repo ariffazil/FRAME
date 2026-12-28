@@ -1,10 +1,10 @@
 <!-- SOT-MANIFEST
-federation_release: v2026.11.21
-last_verified: 2026-11-21T13:16:00Z
-live_commit: a055510 (synced live at /opt/frame via canon-mutate)
-live_health: ok :18085 observer (9/9 chambers active; 14 organs & gateways probed: 9 healthy, 5 degraded, 0 down)
+federation_release: v2026.12.28
+last_verified: 2026-12-28T01:31:00Z
+live_commit: 68a4071 (synced live at /opt/frame/venv/lib/python3.13/site-packages/frame_organ)
+live_health: ok :18085 observer (9/9 chambers active; 15 organs & gateways probed)
 mcp_port: 18086
-mcp_tools_live: 10 (frame_health, frame_probe, frame_drift, frame_baseline, frame_trend, frame_report, frame_rsi_verify, frame_behavioral_drift, frame_witness, frame_rejections)
+mcp_tools_live: 11 (frame_health, frame_probe, frame_drift, frame_baseline, frame_trend, frame_report, frame_rsi_verify, frame_behavioral_drift, frame_witness, frame_rejections, frame_witness_action)
 apex_zen: A2A delegates ⊥ MCP equips ⊥ ACT mutates ⊥ arifOS governs ⊥ F13 decides
 organ: FRAME
 role: observer-organ (frame-organ.service + frame-mcp.service — federation drift & witness surface)
@@ -26,7 +26,7 @@ FRAME is the independent observer of the arifOS federation: it baselines organs 
 
 [![Observer organ · not a judge](https://img.shields.io/badge/tier-observer__organ-6b7280.svg)](#role-invariant)
 [![Health probe :18085](https://img.shields.io/badge/health-probe_--_18085-6ea8fe.svg)](http://127.0.0.1:18085/health)
-[![MCP :18086 · 10 tools](https://img.shields.io/badge/MCP-%3A18086%2Fmcp%20(10%20tools)-4fd1c5.svg)](#mcp-surface-18086mcp)
+[![MCP :18086 · 11 tools](https://img.shields.io/badge/MCP-%3A18086%2Fmcp%20(11%20tools)-4fd1c5.svg)](#mcp-surface-18086mcp)
 [![Authority: OBSERVE_ONLY](https://img.shields.io/badge/authority-OBSERVE__ONLY-amber.svg)](#role-invariant)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](./LICENSE)
 
@@ -39,9 +39,9 @@ FRAME is the independent observer of the arifOS federation: it baselines organs 
 *(measured `2026-11-18T07:29:53Z` against live `frame-organ.service` `:18085` and `frame-mcp.service` `:18086`)*
 
 - **Live observer at `:18085`** — `/health` reports `status: ok`, version `1.0.0`, **9/9 chambers active** (`baseline` · `probe` · `compare` · `trend` · `alert` · `report` · `rsi_verify` · `rejection` · `witness`).
-- **Aligned 14-target federation probe** (`/frame/probe`) — tracks core organs (`arifos`, `aforge`, `aforge_mcp`, `geox`, `wealth`, `well`, `aaa`, `signal`, `arifflow`, `fed`, `hermes`, `chron`) plus shared model & agentic-tool gateways (`litellm` via `/health/liveliness`, `agentic_tools` `:18430`). Retired `flame: 18901` is decommissioned.
-- **Coherent status partitioning (`healthy + degraded + down == total`)** — reachable HTTP 200 endpoints declaring `"status": "degraded"` or `"degraded_mode": true` count as `degraded`, never falsely `healthy`. Live probe observed `14` targets (`9` healthy, `5` degraded, `0` down in `383.77 ms`).
-- **FastMCP surface at `:18086/mcp`** (`frame-mcp.service`, `frame-mcp` `2026.11.18`) — serves **10 read-only annotated tools** (`frame_health`, `frame_probe`, `frame_drift`, `frame_baseline`, `frame_trend`, `frame_report`, `frame_rsi_verify`, `frame_behavioral_drift`, `frame_witness`, `frame_rejections`).
+- **Aligned 15-target federation probe** (`/frame/probe`) — tracks core organs (`arifos`, `aforge`, `aforge_mcp`, `geox`, `wealth`, `well`, `aaa`, `signal`, `arifflow`, `arifflow_mcp`, `fed`, `hermes`, `chron`) plus shared model & agentic-tool gateways (`litellm` via `/health/liveliness`, `agentic_tools` `:18430`). Retired `flame: 18901` is decommissioned.
+- **Coherent status partitioning (`healthy + degraded + down == total`)** — reachable HTTP 200 endpoints declaring `"status": "degraded"` or `"degraded_mode": true` count as `degraded`, never falsely `healthy`. Live probe observed `15` targets (`15` healthy, `0` degraded, `0` down on `2026-12-28`).
+- **FastMCP surface at `:18086/mcp`** (`frame-mcp.service`) — serves **11 read-only annotated tools** (`frame_health`, `frame_probe`, `frame_drift`, `frame_baseline`, `frame_trend`, `frame_report`, `frame_rsi_verify`, `frame_behavioral_drift`, `frame_witness`, `frame_rejections`, `frame_witness_action`).
 - **Alert & latency drift hardening** — `compare.py` enforces a `max(baseline * 3, 250.0) ms` jitter floor; `alert.py` keys 24h suppression on verdict state (`DRIFT_INCIDENT_<VERDICT>`).
 - **Hermetic test suite** (`tests/test_frame_organ.py`) — covers topology alignment, `fed` vs `litellm` health paths, degraded coherence, latency floor, FastAPI routes, and 10-tool MCP annotations.
 - **CI governance** — Dependabot `uv` ecosystem + `uv lock --check` & `uv sync --frozen` invariant workflow + constitutional-package denylist on auto-merge.
@@ -51,7 +51,7 @@ FRAME is the independent observer of the arifOS federation: it baselines organs 
 - **Drift-detection accuracy** — no measured false-positive / false-negative benchmark against synthetic fault injection beyond unit tests; no external audit of `compare.py` signals.
 - **Alert escalation delivery rate** — `escalate_drift` targets local SIGNAL (`:18084`); end-to-end operator delivery rates are tracked on SIGNAL, not inside FRAME.
 - **Baseline refresh cadence** — `/var/lib/frame/baseline.json` holds `10` persisted baseline entries (`established_at: 2026-08-06T09:57:02Z`); newly added surfaces (`aforge_mcp`, `hermes`, `chron`, `litellm`, `agentic_tools`) return `[]` drift until persisted via `POST /frame/baseline/{organ}` (`baseline_stale: true` after 90 days).
-- **Public ingress** — `:18085` and `:18086` bind loopback (`127.0.0.1`) for local agents and federation health checks (`Public MCP: —`).
+- **Public ingress** — `:18085` and `:18086` bind loopback (`127.0.0.1`); `https://frame.arif-fazil.com` proxies `/health` (`:18085`) and `/mcp*` (`:18086`) only (read-only tools).
 
 ## 30-second proof
 
@@ -77,7 +77,7 @@ Read-only. Operator surfaces: `make health` · `make probe` · `systemctl status
 ## What FRAME does
 
 1. **Baseline** — hold expected-state metrics (`/frame/baseline`).
-2. **Probe & compare** — sample all 14 federation organs & gateways and compute drift vectors (`/frame/probe`, `/frame/drift`).
+2. **Probe & compare** — sample all 15 federation organs & gateways and compute drift vectors (`/frame/probe`, `/frame/drift`).
 3. **Trend & RSI verify** — track time series and enforce monotonic log integrity (`/frame/trend`, `/frame/rsi-verify`).
 4. **Alert & report** — suppress noisy duplicates and emit structured health briefs (`/frame/alert`, `/frame/report`).
 5. **Witness & rejections** — compare consumer paths vs truth files, verify atomic file/JSON claims, and aggregate rejection telemetry (`/frame/witness/*`, `/frame/rejections/*`).
@@ -87,7 +87,7 @@ Read-only. Operator surfaces: `make health` · `make probe` · `systemctl status
 | Tool | Chamber / Source | Read-Only | Purpose |
 |---|---|---|---|
 | `frame_health` | `/health` | Yes | Chamber readiness & version |
-| `frame_probe` | `/frame/probe` | Yes | Live 14-target organ & gateway probe |
+| `frame_probe` | `/frame/probe` | Yes | Live 15-target organ & gateway probe |
 | `frame_drift` | `/frame/drift` | Yes | Diff live probes against baselines |
 | `frame_baseline` | `/frame/baseline` | Yes | Read baseline reference metrics |
 | `frame_trend` | `/frame/trend` | Yes | FQ, up-count, and latency trend series |
@@ -96,6 +96,7 @@ Read-only. Operator surfaces: `make health` · `make probe` · `systemctl status
 | `frame_behavioral_drift` | in-process metrics | Yes | Session-level agent behavioral drift |
 | `frame_witness` | `/frame/witness/{scope}` | Yes | Consumer file-path & truth agreement witness |
 | `frame_rejections` | `/frame/rejections*` | Yes | Unified organ rejection telemetry |
+| `frame_witness_action` | `/frame/witness/action` | Yes | Per-action target observation witness |
 
 ## Current verified state
 
@@ -104,9 +105,9 @@ Read-only. Operator surfaces: `make health` · `make probe` · `systemctl status
 | Fact | Value |
 |---|---|
 | HTTP Service | `ok` · `frame-organ.service` (`127.0.0.1:18085`) · version `1.0.0` |
-| MCP Service | `active` · `frame-mcp.service` (`127.0.0.1:18086/mcp`, FastMCP `2026.11.18`) · `10` read-only tools |
+| MCP Service | `active` · `frame-mcp.service` (`127.0.0.1:18086/mcp`) · `11` read-only tools |
 | Chambers | `9/9` active (`baseline`, `probe`, `compare`, `trend`, `alert`, `report`, `rsi_verify`, `rejection`, `witness`) + `/frame/gate/web-preflight` |
-| Tracked Surfaces | `14` (`9` healthy, `5` degraded fail-closed, `0` down at sample time; `383.77 ms`) |
+| Tracked Surfaces | `15` (`ORGAN_PORTS`, including `arifflow_mcp`) |
 | Mutations performed | `0` — `OBSERVE_ONLY`; evidence only |
 
 Dynamic state is generated by probe. **If this section conflicts with the live endpoint, the endpoint wins.**
@@ -135,8 +136,8 @@ GNU AGPL-3.0 — arifOS Federation. Sovereign: **Muhammad Arif bin Fazil** (F13 
 | Ports | HTTP `18085` · MCP `18086` |
 | Units | `frame-organ.service` · `frame-mcp.service` |
 | Authority ceiling | `OBSERVE_ONLY` |
-| Live (probe `2026-11-18T07:29Z`) | UP (`14` targets probed; `9/9` chambers active; `10` MCP tools) |
-| Public MCP | — (loopback `:18086/mcp`) |
+| Live (probe `2026-12-28`) | UP (`15` targets probed; `9/9` chambers active; `11` MCP tools) |
+| Public MCP | `https://frame.arif-fazil.com/mcp` (`/health` + `/mcp*` proxied; read-only) |
 | Machine claims | [`claims.json`](./claims.json) |
 <!-- FEDERATION-STANDARD v2026-11-18 END -->
 
