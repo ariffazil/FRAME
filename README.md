@@ -43,7 +43,7 @@ FRAME is the independent observer of the arifOS federation: it baselines organs 
 - **Coherent status partitioning (`healthy + degraded + down == total`)** — reachable HTTP 200 endpoints declaring `"status": "degraded"` or `"degraded_mode": true` count as `degraded`, never falsely `healthy`. Live probe observed `15` targets (`15` healthy, `0` degraded, `0` down on `2026-12-28`).
 - **FastMCP surface at `:18086/mcp`** (`frame-mcp.service`) — serves **11 read-only annotated tools** (`frame_health`, `frame_probe`, `frame_drift`, `frame_baseline`, `frame_trend`, `frame_report`, `frame_rsi_verify`, `frame_behavioral_drift`, `frame_witness`, `frame_rejections`, `frame_witness_action`).
 - **Alert & latency drift hardening** — `compare.py` enforces a `max(baseline * 3, 250.0) ms` jitter floor; `alert.py` keys 24h suppression on verdict state (`DRIFT_INCIDENT_<VERDICT>`).
-- **Hermetic test suite** (`tests/test_frame_organ.py`) — covers topology alignment, `fed` vs `litellm` health paths, degraded coherence, latency floor, FastAPI routes, and 10-tool MCP annotations.
+- **Hermetic test suite** (`tests/test_frame_organ.py`) — covers topology alignment, `fed` vs `litellm` health paths, degraded coherence, latency floor, FastAPI routes, and 11-tool MCP annotations.
 - **CI governance** — Dependabot `uv` ecosystem + `uv lock --check` & `uv sync --frozen` invariant workflow + constitutional-package denylist on auto-merge.
 
 ## What is not yet proven
