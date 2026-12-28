@@ -36,10 +36,34 @@ WITNESS_ROOTS = tuple(
     p.strip()
     for p in os.getenv(
         "FRAME_WITNESS_ROOTS",
-        "/opt/frame:/var/lib/frame:/var/tmp:/root/chron/data:/root/.local/share/arifos",
+        "/opt/frame:/var/lib/frame:/root/chron/data:/root/.local/share/arifos",
     ).split(":")
     if p.strip()
 )
+
+AGENT_WRITABLE_ROOTS = ("/var/tmp", "/tmp")
+_ALLOWED_JSON_FIELD_KEYS = frozenset(
+    {"check", "path", "field", "equals", "min", "max", "operator", "threshold"}
+)
+_ALLOWED_OPERATORS = frozenset({"equals", "min", "max", "range"})
+
+
+def _is_agent_writable(path: str) -> bool:
+    """Return True if path resolves inside an agent-writable scratch location."""
+    if not path:
+        return False
+    try:
+        resolved = os.path.realpath(os.path.abspath(path))
+        return any(
+            resolved == root or resolved.startswith(root + "/")
+            for root in AGENT_WRITABLE_ROOTS
+        )
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _is_real_number(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool)
 
 
 def _in_witness_reach(path: str) -> bool:
@@ -272,6 +296,13 @@ def _check_claim(claim: dict[str, Any]) -> dict[str, Any]:
         out["status"] = "UNVERIFIABLE"
         out["note"] = "URL/remote surface outside FRAME file-witness reach (local files only); not a falsification"
         return out
+    if kind in ("file_exists", "file_fresh", "json_field") and _is_agent_writable(path):
+        out["status"] = "UNVERIFIABLE"
+        out["trust_status"] = "SELF_REPORTED"
+        out["note"] = (
+            "agent-writable path (/var/tmp, /tmp) cannot serve as independent evidence (SELF_REPORTED)"
+        )
+        return out
     try:
         if kind == "file_exists":
             if not path:
@@ -283,6 +314,7 @@ def _check_claim(claim: dict[str, Any]) -> dict[str, Any]:
                 try:
                     os.stat(path)
                     out["status"] = "VERIFIED"
+                    out["trust_status"] = "TRUSTED_LOCAL_FILE"
                 except FileNotFoundError:
                     out["status"] = "CONTRADICTED"
                 except PermissionError:
@@ -301,6 +333,7 @@ def _check_claim(claim: dict[str, Any]) -> dict[str, Any]:
                 try:
                     age = time.time() - os.stat(path).st_mtime
                     out["status"] = "VERIFIED" if age <= max_age else "STALE"
+                    out["trust_status"] = "TRUSTED_LOCAL_FILE"
                     out["observed_age_seconds"] = round(age, 1)
                 except FileNotFoundError:
                     out["status"] = "CONTRADICTED"
@@ -310,6 +343,16 @@ def _check_claim(claim: dict[str, Any]) -> dict[str, Any]:
                     out["note"] = "file exists but is unreadable by frame (witness reach boundary)"
                     out["observed_age_seconds"] = None
         elif kind == "json_field":
+            unknown_keys = sorted(set(ev.keys()) - _ALLOWED_JSON_FIELD_KEYS)
+            if unknown_keys:
+                out["status"] = "UNVERIFIABLE"
+                out["note"] = f"unrecognized json_field keys: {unknown_keys} (fail-closed)"
+                return out
+            op = ev.get("operator")
+            if op is not None and op not in _ALLOWED_OPERATORS:
+                out["status"] = "UNVERIFIABLE"
+                out["note"] = f"unrecognized operator: {op!r} (fail-closed)"
+                return out
             if path and not _in_witness_reach(path):
                 out["status"] = "UNVERIFIABLE"
                 out["note"] = "outside witness reach; not a falsification"
@@ -341,8 +384,36 @@ def _check_claim(claim: dict[str, Any]) -> dict[str, Any]:
             out["observed"] = cur if not isinstance(cur, (dict, list)) else str(type(cur).__name__)
             if data is None:
                 out["status"] = "CONTRADICTED"
-            elif "equals" in ev:
-                out["status"] = "VERIFIED" if cur == ev["equals"] else "CONTRADICTED"
+                return out
+            out["trust_status"] = "TRUSTED_LOCAL_FILE"
+            if op == "equals" or ("equals" in ev and op is None):
+                target = ev["equals"] if "equals" in ev else ev.get("threshold")
+                out["status"] = "VERIFIED" if cur == target else "CONTRADICTED"
+            elif ("min" in ev) or ("max" in ev) or op in ("min", "max", "range"):
+                if not _is_real_number(cur):
+                    out["status"] = "CONTRADICTED"
+                    out["note"] = "threshold check requires numeric observed value"
+                else:
+                    min_v = ev.get("min")
+                    max_v = ev.get("max")
+                    if op == "min" and min_v is None and "threshold" in ev:
+                        min_v = ev["threshold"]
+                    if op == "max" and max_v is None and "threshold" in ev:
+                        max_v = ev["threshold"]
+                    passed = True
+                    if min_v is not None:
+                        if not _is_real_number(min_v):
+                            out["status"] = "UNVERIFIABLE"
+                            out["note"] = "min threshold must be numeric"
+                            return out
+                        passed = passed and (cur >= min_v)
+                    if max_v is not None:
+                        if not _is_real_number(max_v):
+                            out["status"] = "UNVERIFIABLE"
+                            out["note"] = "max threshold must be numeric"
+                            return out
+                        passed = passed and (cur <= max_v)
+                    out["status"] = "VERIFIED" if passed else "CONTRADICTED"
             else:
                 out["status"] = "VERIFIED" if cur is not None else "CONTRADICTED"
         elif kind == "command_exit_zero":

@@ -3,10 +3,12 @@ FRAME — Chamber 4: TREND
 Time-series aggregation. Detects improvement/decay/oscillation patterns.
 """
 
+import hashlib
 import json
 import os
 import time
 from collections import defaultdict
+from datetime import datetime, timezone
 from typing import Optional
 
 from pydantic import BaseModel
@@ -41,6 +43,14 @@ class TrendSeries(BaseModel):
     max_gap_seconds: float = 0.0
     continuity_status: str = "OK"  # "OK" | "CAUTION"
     gaps: list[TrendGap] = []
+    window_start: Optional[str] = None
+    window_end: Optional[str] = None
+    sample_count: int = 0
+    truncated: bool = False
+    metric_name: str = "fq"
+    min_value: Optional[float] = None
+    max_value: Optional[float] = None
+    ev_id: str = ""
 
 
 def _ensure_dir():
@@ -155,23 +165,107 @@ def analyze_trend_gaps(points: list[TrendPoint], gap_threshold_s: float = 600.0)
     return (gaps, round(max_gap, 1), status)
 
 
-def get_federation_trend(hours: int = 24) -> TrendSeries:
-    """Get federation-wide trend over the specified time window."""
-    all_points = read_trends(limit=500)
-    cutoff = time.time() - (hours * 3600)
-    recent = [p for p in all_points if p.epoch > cutoff]
+def _read_all_trends() -> list[TrendPoint]:
+    """Read all trend points without truncation (used for explicit start/end windows)."""
+    try:
+        with open(TREND_FILE) as f:
+            lines = f.readlines()
+        points = []
+        for line in lines:
+            line = line.strip()
+            if line:
+                try:
+                    points.append(TrendPoint(**json.loads(line)))
+                except Exception:
+                    pass
+        return points
+    except FileNotFoundError:
+        return []
+
+
+def _parse_iso_epoch(raw: str) -> float:
+    dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+def get_federation_trend(
+    hours: int = 24,
+    start: Optional[str] = None,
+    end: Optional[str] = None,
+    metric: str = "fq",
+) -> TrendSeries:
+    """Get federation-wide trend over an explicit [start, end] window or trailing hours.
+
+    When ``start`` or ``end`` is supplied, NO 50-point truncation occurs
+    (``truncated=False``) so downstream verifiers (e.g. CHRON) evaluate the full window.
+    """
+    explicit_window = bool(start or end)
+    if explicit_window:
+        all_points = _read_all_trends()
+        start_epoch = _parse_iso_epoch(start) if start else float("-inf")
+        end_epoch = _parse_iso_epoch(end) if end else float("inf")
+        recent = sorted(
+            [p for p in all_points if start_epoch <= p.epoch <= end_epoch],
+            key=lambda p: p.epoch,
+        )
+        returned_points = recent
+        truncated = False
+        win_start = start or (recent[0].timestamp if recent else None)
+        win_end = end or (recent[-1].timestamp if recent else None)
+    else:
+        all_points = read_trends(limit=500)
+        cutoff = time.time() - (hours * 3600)
+        recent = [p for p in all_points if p.epoch > cutoff]
+        returned_points = recent[-50:]  # Legacy cap for trailing hours mode
+        truncated = len(recent) > 50
+        win_start = recent[0].timestamp if recent else None
+        win_end = recent[-1].timestamp if recent else None
+
+    metric_vals = [
+        float(v)
+        for p in recent
+        if (v := getattr(p, metric, None)) is not None and isinstance(v, (int, float)) and not isinstance(v, bool)
+    ]
+    min_val = min(metric_vals) if metric_vals else None
+    max_val = max(metric_vals) if metric_vals else None
 
     direction, slope = compute_trend(recent)
     gaps, max_gap, continuity = analyze_trend_gaps(recent)
 
+    ev_material = json.dumps(
+        {
+            "metric": metric,
+            "window_start": win_start,
+            "window_end": win_end,
+            "sample_count": len(recent),
+            "min_value": min_val,
+            "max_value": max_val,
+            "gap_count": len(gaps),
+            "epochs": [round(p.epoch, 3) for p in recent],
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    ev_id = "ev_" + hashlib.sha256(ev_material.encode("utf-8")).hexdigest()[:16]
+
     return TrendSeries(
         organ="federation",
-        points=recent[-50:],  # Return last 50 points max
+        points=returned_points,
         direction=direction,
         slope=slope,
         total_points=len(recent),
         gap_count=len(gaps),
         max_gap_seconds=max_gap,
         continuity_status=continuity,
-        gaps=gaps[-20:],
+        gaps=gaps if explicit_window else gaps[-20:],
+        window_start=win_start,
+        window_end=win_end,
+        sample_count=len(recent),
+        truncated=truncated,
+        metric_name=metric,
+        min_value=min_val,
+        max_value=max_val,
+        ev_id=ev_id,
     )

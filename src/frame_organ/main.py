@@ -193,9 +193,14 @@ async def frame_drift():
 
 
 @app.get("/frame/trend")
-async def frame_trend(hours: int = Query(default=24, ge=1, le=168)):
-    """Get federation trend over specified time window."""
-    trend = get_federation_trend(hours=hours)
+async def frame_trend(
+    hours: int = Query(default=24, ge=1, le=168),
+    start: str | None = Query(default=None),
+    end: str | None = Query(default=None),
+    metric: str = Query(default="fq"),
+):
+    """Get federation trend over specified time window or explicit start/end."""
+    trend = get_federation_trend(hours=hours, start=start, end=end, metric=metric)
     return trend.model_dump()
 
 
