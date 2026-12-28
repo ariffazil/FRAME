@@ -7,7 +7,7 @@ import time
 from typing import Optional
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, PrivateAttr
 
 from .config import ORGAN_PORTS, PROBE_TIMEOUT_SECONDS
 
@@ -28,10 +28,27 @@ class OrganProbe(BaseModel):
     healthy: bool
     latency_ms: float
     status: str = "unknown"
-    details: dict = {}
+    version: Optional[str] = None
+    tool_count: Optional[int] = None
     error: str = ""
     # Which path this probe measured so swapping deep vs liveness paths stays explicit.
     probe_path: str = "/health"
+    _raw_fq: Optional[dict] = PrivateAttr(default=None)
+
+
+def _extract_tool_count(data: dict) -> Optional[int]:
+    for key in ("tool_count", "tools_loaded", "count"):
+        val = data.get(key)
+        if isinstance(val, int) and not isinstance(val, bool):
+            return val
+    return None
+
+
+def _extract_version(data: dict) -> Optional[str]:
+    val = data.get("version")
+    if isinstance(val, str) and val.strip():
+        return val.strip()[:64]
+    return None
 
 
 class FederationProbe(BaseModel):
@@ -73,15 +90,30 @@ async def probe_organ(organ: str, port: int) -> OrganProbe:
                 "unhealthy",
                 "error",
             )
-            return OrganProbe(
+            probe_obj = OrganProbe(
                 organ=organ,
                 port=port,
                 healthy=is_healthy,
                 latency_ms=round(latency, 2),
                 status=status,
-                details=data if isinstance(data, dict) else {"raw_status": resp.status_code},
+                version=_extract_version(data) if isinstance(data, dict) else None,
+                tool_count=_extract_tool_count(data) if isinstance(data, dict) else None,
                 probe_path=path,
             )
+            if organ == "arifflow" and isinstance(data, dict):
+                fq_data = data.get("fq")
+                if isinstance(fq_data, dict):
+                    fq_copy = dict(fq_data)
+                    if not fq_copy.get("verdict"):
+                        v = data.get("verdict") or fq_copy.get("legacy_verdict")
+                        if v is not None:
+                            fq_copy["verdict"] = v
+                    if not fq_copy.get("diagnosis"):
+                        d = data.get("diagnosis") or fq_copy.get("legacy_diagnosis")
+                        if d is not None:
+                            fq_copy["diagnosis"] = d
+                    probe_obj._raw_fq = fq_copy
+            return probe_obj
     except Exception as exc:
         latency = (time.monotonic() - start) * 1000
         return OrganProbe(
@@ -90,7 +122,6 @@ async def probe_organ(organ: str, port: int) -> OrganProbe:
             healthy=False,
             latency_ms=round(latency, 2),
             status="down",
-            details={},
             error=str(exc)[:120],
             probe_path=path,
         )
@@ -122,13 +153,11 @@ async def probe_federation() -> FederationProbe:
         else:
             organ_list.append(result)
 
-    # Extract FQ from arifflow probe if available
+    # Extract FQ from arifflow probe via private attribute (never expose raw details)
     fq = None
     for o in organ_list:
-        if o.organ == "arifflow" and o.healthy:
-            fq_data = o.details.get("fq", {})
-            if isinstance(fq_data, dict):
-                fq = fq_data
+        if o.organ == "arifflow" and o.healthy and o._raw_fq:
+            fq = dict(o._raw_fq)
 
     # Partition counts cleanly so healthy + degraded + down == total.
     healthy = sum(1 for o in organ_list if o.healthy)

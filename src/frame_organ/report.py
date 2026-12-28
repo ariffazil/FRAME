@@ -65,6 +65,8 @@ def generate_report(
         "total_drifts": drift.total_drifts if drift else 0,
         "verdict": drift.overall_verdict if drift else "UNKNOWN",
         "critical_count": sum(1 for s in drift.signals if s.severity == "CRITICAL") if drift else 0,
+        "baseline_coverage": drift.baseline_coverage if drift else "0/0",
+        "coverage_complete": drift.coverage_complete if drift else False,
     }
 
     # Trend
@@ -72,6 +74,8 @@ def generate_report(
         "direction": trend.direction if trend else "UNKNOWN",
         "slope_per_hour": trend.slope if trend else 0,
         "data_points": len(trend.points) if trend else 0,
+        "truncated": trend.truncated if trend else None,
+        "actual_hours_returned": trend.actual_hours_returned if trend else None,
     }
 
     # Constitutional health
@@ -98,7 +102,12 @@ def generate_report(
     if trend and trend.direction == "DECAYING":
         recommendations.append("Federation trend is DECAYING — review RSI effectiveness")
     if not recommendations:
-        recommendations.append("No immediate action required — federation is STABLE")
+        if drift and drift.overall_verdict == "PARTIAL":
+            recommendations.append(
+                f"Baseline coverage is PARTIAL ({drift.baseline_coverage}) — unbaselined organs cannot be declared STABLE"
+            )
+        else:
+            recommendations.append("No immediate action required — federation is STABLE")
 
     # Delta S estimate
     ds = 0.0
@@ -120,5 +129,5 @@ def generate_report(
         constitutional_health=constitutional_health,
         recommendations=recommendations,
         delta_s_estimate=round(ds, 3),
-        seal_ready=drift is not None and drift.overall_verdict == "STABLE",
+        seal_ready=bool(drift is not None and drift.overall_verdict == "STABLE" and drift.coverage_complete),
     )
