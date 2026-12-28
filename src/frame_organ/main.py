@@ -14,6 +14,7 @@ Nine active chambers (plus pre-flight web gate):
   9. WITNESS    — mechanical path, consumption & claim checks
 """
 
+import os
 import time
 from contextlib import asynccontextmanager
 from typing import Optional
@@ -106,7 +107,17 @@ async def frame_baseline_organ(organ: str):
 
 @app.post("/frame/baseline/{organ}")
 async def frame_baseline_update(organ: str, metrics: dict):
-    """Update baseline metrics for an organ."""
+    """Update baseline metrics for an organ (locked by default per F13 HOLD)."""
+    if os.environ.get("FRAME_ALLOW_BASELINE_MUTATION", "").strip() != "1":
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": (
+                    "baseline mutation locked (F13 HOLD 2026-11-21); "
+                    "set FRAME_ALLOW_BASELINE_MUTATION=1 only for authorized rebase"
+                )
+            },
+        )
     update_organ_baseline(organ, metrics)
     return {"status": "updated", "organ": organ, "metrics": metrics}
 
@@ -119,8 +130,18 @@ async def frame_probe():
     """Probe all federation organs and return live health snapshot."""
     result = await probe_federation()
 
-    # Append to trend log
+    # Append to trend log with live structural drift count
     fq_val = result.fq.get("quotient") if result.fq and isinstance(result.fq, dict) else None
+    drift_snapshot = compare_federation(result)
+    _raw_verdict = (
+        result.fq.get("verdict", "UNKNOWN")
+        if result.fq and isinstance(result.fq, dict)
+        else "UNKNOWN"
+    )
+    if result.total_organs > 0 and result.healthy_organs < result.total_organs:
+        _point_verdict = "PARTIAL_OUTAGE" if result.healthy_organs > 0 else "DOWN"
+    else:
+        _point_verdict = _raw_verdict
     append_trend(
         TrendPoint(
             timestamp=result.timestamp,
@@ -129,12 +150,36 @@ async def frame_probe():
             organs_up=result.healthy_organs,
             organs_total=result.total_organs,
             avg_latency_ms=sum(o.latency_ms for o in result.organs) / max(len(result.organs), 1),
-            drift_count=0,
-            verdict=result.fq.get("verdict", "UNKNOWN")
-            if result.fq and isinstance(result.fq, dict)
-            else "UNKNOWN",
+            drift_count=drift_snapshot.total_drifts,
+            verdict=_point_verdict,
         )
     )
+
+    # Flow-wire (2026-12-08): this measurement cycle IS the organ's work — emit it
+    # to arifFlow so metabolism sees FRAME, not just prose about FRAME.
+    try:
+        from .flow_emit import emit_flow
+
+        emit_flow(
+            actor_id="frame",
+            step_type="Verify",
+            summary=f"frame probe cycle: {result.healthy_organs}/{result.total_organs} organs up",
+            evidence={
+                "endpoint": "/frame/probe",
+                "organs_up": result.healthy_organs,
+                "organs_total": result.total_organs,
+                "drift_count": drift_snapshot.total_drifts,
+                "fq_quotient": fq_val,
+                "fq_verdict": result.fq.get("verdict")
+                if isinstance(result.fq, dict)
+                else None,
+            },
+            organ="frame",
+            intent_reason="FRAME measurement cycle — federation state observed, trend appended",
+            stable_keys=("endpoint", "organs_up", "organs_total", "fq_verdict"),
+        )
+    except Exception:
+        pass
 
     return result.model_dump()
 
@@ -186,6 +231,26 @@ async def frame_drift():
     """Run a full federation probe and compare against baselines."""
     probe = await probe_federation()
     drift = compare_federation(probe)
+    # Flow-wire: the baseline comparison IS the organ's product — emit it to arifFlow.
+    try:
+        from .flow_emit import emit_flow
+
+        emit_flow(
+            actor_id="frame",
+            step_type="Verify",
+            summary=f"frame drift compare: {probe.healthy_organs}/{probe.total_organs} organs up vs baseline ({drift.overall_verdict})",
+            evidence={
+                "endpoint": "/frame/drift",
+                "organs_up": probe.healthy_organs,
+                "organs_total": probe.total_organs,
+                "drift_verdict": drift.overall_verdict,
+            },
+            organ="frame",
+            intent_reason="FRAME drift chamber — live probe compared against baseline",
+            stable_keys=("endpoint", "organs_up", "organs_total", "drift_verdict"),
+        )
+    except Exception:
+        pass
     return _observe(drift.model_dump())
 
 
@@ -193,9 +258,14 @@ async def frame_drift():
 
 
 @app.get("/frame/trend")
-async def frame_trend(hours: int = Query(default=24, ge=1, le=168)):
-    """Get federation trend over specified time window."""
-    trend = get_federation_trend(hours=hours)
+async def frame_trend(
+    hours: int = Query(default=24, ge=1, le=168),
+    start: str | None = Query(default=None),
+    end: str | None = Query(default=None),
+    metric: str = Query(default="fq"),
+):
+    """Get federation trend over specified time window or explicit start/end."""
+    trend = get_federation_trend(hours=hours, start=start, end=end, metric=metric)
     return trend.model_dump()
 
 
