@@ -165,3 +165,92 @@ def test_fastmcp_envelope_separates_call_and_coverage():
     )
     assert out_tr["call_status"] == "OK"
     assert out_tr["coverage_status"] == "partial"
+
+
+def test_probe_organ_strips_nested_private_canary():
+    fake_payload = {
+        "status": "healthy",
+        "version": "v2026-12-28",
+        "tool_count": 10,
+        "nested": {"private_canary": "CANARY_SECRET_XYZ_999", "sleep": 7.5},
+        "unknown_upstream_field": "LEAK_CANARY",
+    }
+
+    class _FakeResp:
+        status_code = 200
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return fake_payload
+
+    class _FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url):
+            return _FakeResp()
+
+    import asyncio
+    import json
+
+    with patch.object(httpx, "AsyncClient", _FakeClient):
+        p = asyncio.run(probe_organ("well", 18083))
+    serialized = json.dumps(p.model_dump())
+    assert "CANARY_SECRET_XYZ_999" not in serialized
+    assert "LEAK_CANARY" not in serialized
+    assert "unknown_upstream_field" not in serialized
+
+
+def test_compare_federation_tracks_legacy_baselined_organs():
+    organs = [
+        OrganProbe(organ="arifos", port=8088, healthy=True, status="healthy", latency_ms=10.0),
+    ]
+    probe = FederationProbe(
+        timestamp="2026-12-28T12:00:00Z",
+        total_organs=1,
+        healthy_organs=1,
+        degraded_organs=0,
+        down_organs=0,
+        organs=organs,
+        fq={"quotient": 2.0, "verdict": "FLOWING"},
+    )
+    fake_bl = {
+        "federation": {"avg_fq": 1.0},
+        "organs": {
+            "arifos": {"health": "healthy", "latency_ms": 50.0},
+            "retired_legacy": {"health": "healthy", "latency_ms": 50.0},
+        },
+    }
+    with patch("frame_organ.compare.get_baseline", return_value=fake_bl), \
+         patch("frame_organ.compare.get_organ_baseline", side_effect=lambda name: fake_bl["organs"].get(name)):
+        report = compare_federation(probe)
+    assert report.legacy_baselined_organs == ["retired_legacy"]
+
+
+def test_trend_exposes_window_fields_and_coverage():
+    now = time.time()
+    pts = [
+        TrendPoint(
+            timestamp=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - (79 - i) * 360)),
+            epoch=now - (79 - i) * 360,
+            fq=2.0,
+            organs_up=15,
+            organs_total=15,
+            avg_latency_ms=50.0,
+            drift_count=0,
+            verdict="FLOWING",
+        )
+        for i in range(80)
+    ]
+    with patch("frame_organ.trend.read_trends", return_value=pts):
+        ts = get_federation_trend(hours=24)
+    assert ts.requested_window == "24h"
+    assert ts.observed_window is not None
+    assert ts.returned_window is not None
+    assert ts.coverage == "partial"

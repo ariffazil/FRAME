@@ -49,11 +49,15 @@ class TrendSeries(BaseModel):
     truncated: bool = False
     # Explicitly record truncation vs actual time window returned (Defect #4).
     requested_hours: Optional[int] = None
+    requested_window: Optional[str] = None
+    observed_window: Optional[dict[str, Optional[str]]] = None
+    returned_window: Optional[dict[str, Optional[str]]] = None
     actual_hours_returned: float = 0.0
     returned_points_count: int = 0
     returned_window_start: Optional[str] = None
     returned_window_end: Optional[str] = None
     coverage_complete: bool = True
+    coverage: str = "complete"
     metric_name: str = "fq"
     min_value: Optional[float] = None
     max_value: Optional[float] = None
@@ -284,9 +288,13 @@ def get_federation_trend(
         max_value=max_val,
         ev_id=ev_id,
         requested_hours=None if explicit_window else hours,
+        requested_window=(f"{win_start}..{win_end}" if explicit_window else f"{hours}h"),
+        observed_window={"start": win_start, "end": win_end},
+        returned_window={"start": ret_start, "end": ret_end},
         actual_hours_returned=actual_hours,
         returned_points_count=len(returned_points),
         returned_window_start=ret_start,
         returned_window_end=ret_end,
         coverage_complete=not truncated,
+        coverage="partial" if truncated else "complete",
     )

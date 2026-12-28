@@ -35,6 +35,7 @@ class DriftReport(BaseModel):
     baselined_organs_count: int = 0
     probed_organs_count: int = 0
     unbaselined_organs: list[str] = []
+    legacy_baselined_organs: list[str] = []
     coverage_complete: bool = False
 
 
@@ -193,6 +194,7 @@ def compare_federation(probe: FederationProbe) -> DriftReport:
     baselined_organs = set((bl.get("organs") or {}).keys())
     matched = [n for n in probed_names if n in baselined_organs]
     unbaselined = sorted(n for n in probed_names if n not in baselined_organs)
+    legacy_baselined = sorted(baselined_organs - set(probed_names))
     coverage_complete = bool(probed_names) and len(matched) == len(probed_names)
     baseline_coverage = f"{len(matched)}/{len(probed_names)}"
 
@@ -223,5 +225,6 @@ def compare_federation(probe: FederationProbe) -> DriftReport:
         baselined_organs_count=len(matched),
         probed_organs_count=len(probed_names),
         unbaselined_organs=unbaselined,
+        legacy_baselined_organs=legacy_baselined,
         coverage_complete=coverage_complete,
     )
