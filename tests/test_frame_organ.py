@@ -144,7 +144,7 @@ def test_fastapi_health_and_baseline(tmp_path, monkeypatch):
         assert len(body["chambers"]) == 9
 
 
-def test_frame_mcp_registers_10_read_only_tools():
+def test_frame_mcp_registers_11_read_only_tools():
     pytest.importorskip("fastmcp")
     mcp_path = Path(__file__).resolve().parent.parent / "mcp" / "frame_mcp_fastmcp.py"
     spec = importlib.util.spec_from_file_location("frame_mcp_fastmcp", mcp_path)
