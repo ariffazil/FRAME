@@ -122,13 +122,21 @@ async def probe_federation() -> FederationProbe:
         else:
             organ_list.append(result)
 
-    # Extract FQ from arifflow probe if available
+    # Extract FQ from arifflow probe if available (carry top-level vector verdict/diagnosis)
     fq = None
     for o in organ_list:
         if o.organ == "arifflow" and o.healthy:
             fq_data = o.details.get("fq", {})
             if isinstance(fq_data, dict):
-                fq = fq_data
+                fq = dict(fq_data)
+                if not fq.get("verdict"):
+                    verdict_val = o.details.get("verdict") or fq.get("legacy_verdict")
+                    if verdict_val is not None:
+                        fq["verdict"] = verdict_val
+                if not fq.get("diagnosis"):
+                    diag_val = o.details.get("diagnosis") or fq.get("legacy_diagnosis")
+                    if diag_val is not None:
+                        fq["diagnosis"] = diag_val
 
     # Partition counts cleanly so healthy + degraded + down == total.
     healthy = sum(1 for o in organ_list if o.healthy)

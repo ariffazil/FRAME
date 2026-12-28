@@ -1,13 +1,30 @@
 """
-FRAME Pre-Flight Web Gate (Fix 2)
+FRAME Pre-Flight Web Gate (Fix 2 — upgraded FI-009 2026-12-23)
 Authority: OBSERVATIONAL_ONLY / GATEKEEPER
+
 Before A-FORGE executes any static push or Caddy reload to arif-fazil.com,
-verify /llms.txt, rsl.xml, and vault999_hash in index.html.
-If missing, abort with FATAL: AGENTIC_WEB_VIOLATION.
+verify:
+  1. Non-empty /llms.txt and /rsl.xml across configured web roots.
+  2. Non-empty index.html across configured web roots.
+  3. On the authoritative apex root (arif / containing build-info.json):
+     - Valid release provenance in build-info.json (strict hex source_commit,
+       tree_hash, build_hash; non-zero; surface == 'arif-fazil.com'; non-empty
+       deploy_tag and built_at).
+     - Consistent zen-home.html token hash (data-tokens matches meta zen-tokens,
+       64-char non-zero hex) when zen-home.html is present.
+
+Legacy note: builders are NOT required to stamp vault999_hash into index.html
+(under Gödel Lock, builders must never self-seal VAULT999). If an optional
+vault999_hash/data-vault999/SEAL-VAULT999 marker is present, it is recorded
+informational-only.
+
+If any required check fails, abort with FATAL: AGENTIC_WEB_VIOLATION.
 """
 
+import json
+import re
 from pathlib import Path
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 WEB_ROOTS = [
     Path("/var/www/html"),
@@ -19,19 +36,102 @@ REQUIRED_FILES = [
     "rsl.xml",
 ]
 
+_HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
+_HEX16_PLUS_RE = re.compile(r"^[0-9a-f]{16,64}$")
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_ZERO_ONLY_RE = re.compile(r"^0+$")
 
-def check_preflight_web_gate() -> Dict[str, Any]:
-    """Inspects all web roots for required agentic discovery files and VAULT999 hashes."""
+
+def _is_real_hex(val: Any, pattern: re.Pattern[str]) -> bool:
+    s = str(val or "").strip()
+    return bool(pattern.match(s)) and not bool(_ZERO_ONLY_RE.match(s))
+
+
+def _check_apex_provenance(root: Path, receipt: Dict[str, Any], errors: List[str]) -> None:
+    prefix = root.name
+    build_info_path = root / "build-info.json"
+    if not build_info_path.exists():
+        errors.append(f"Missing release provenance: {build_info_path}")
+        receipt["checks"][f"{prefix}/build-info.json"] = "MISSING"
+        return
+
+    try:
+        info = json.loads(build_info_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        errors.append(f"Invalid JSON in {build_info_path}: {exc}")
+        receipt["checks"][f"{prefix}/build-info.json"] = f"INVALID_JSON: {exc}"
+        return
+
+    if not isinstance(info, dict):
+        errors.append(f"Non-object JSON in {build_info_path}")
+        receipt["checks"][f"{prefix}/build-info.json"] = "INVALID_SHAPE"
+        return
+
+    receipt["checks"][f"{prefix}/build-info.json"] = f"OK ({build_info_path.stat().st_size} bytes)"
+
+    surface = info.get("surface")
+    if surface != "arif-fazil.com":
+        errors.append(f"Unexpected surface in {build_info_path}: {surface!r}")
+        receipt["checks"][f"{prefix}/provenance:surface"] = f"INVALID ({surface!r})"
+    else:
+        receipt["checks"][f"{prefix}/provenance:surface"] = "OK"
+
+    for field, pattern in (
+        ("source_commit", _HEX40_RE),
+        ("tree_hash", _HEX40_RE),
+        ("build_hash", _HEX16_PLUS_RE),
+    ):
+        val = info.get(field)
+        if not _is_real_hex(val, pattern):
+            errors.append(f"Invalid or placeholder {field} in {build_info_path}: {val!r}")
+            receipt["checks"][f"{prefix}/provenance:{field}"] = f"INVALID ({val!r})"
+        else:
+            receipt["checks"][f"{prefix}/provenance:{field}"] = f"OK ({str(val)[:12]})"
+
+    for field in ("deploy_tag", "built_at"):
+        val = str(info.get(field) or "").strip()
+        if not val:
+            errors.append(f"Missing {field} in {build_info_path}")
+            receipt["checks"][f"{prefix}/provenance:{field}"] = "MISSING"
+        else:
+            receipt["checks"][f"{prefix}/provenance:{field}"] = f"OK ({val})"
+
+    zen_home = root / "zen-home.html"
+    if zen_home.exists():
+        try:
+            zh = zen_home.read_text(encoding="utf-8")
+        except Exception as exc:
+            errors.append(f"Error reading {zen_home}: {exc}")
+            receipt["checks"][f"{prefix}/zen-home.html:tokens"] = f"ERROR: {exc}"
+            return
+        m_data = re.search(r'data-tokens="([0-9a-fA-F]+)"', zh)
+        m_meta = re.search(r'name="zen-tokens"\s+content="sha256:([0-9a-fA-F]+)"', zh)
+        t_data = m_data.group(1).lower() if m_data else ""
+        t_meta = m_meta.group(1).lower() if m_meta else ""
+        if not (_is_real_hex(t_data, _HEX64_RE) and _is_real_hex(t_meta, _HEX64_RE) and t_data == t_meta):
+            errors.append(
+                f"zen-home.html token hash invalid or mismatched at {zen_home}: "
+                f"data-tokens={t_data!r}, meta={t_meta!r}"
+            )
+            receipt["checks"][f"{prefix}/zen-home.html:tokens"] = "MISMATCH_OR_INVALID"
+        else:
+            receipt["checks"][f"{prefix}/zen-home.html:tokens"] = f"OK ({t_data[:12]})"
+
+
+def check_preflight_web_gate(web_roots: Optional[List[Path]] = None) -> Dict[str, Any]:
+    """Inspects all web roots for required agentic discovery files and release provenance."""
+    roots = list(web_roots) if web_roots is not None else WEB_ROOTS
     errors: List[str] = []
     receipt: Dict[str, Any] = {
         "status": "PASS",
         "verified_roots": [],
         "checks": {},
+        "contract": "fi009-release-provenance-v2",
     }
 
-    for root in WEB_ROOTS:
-        root_str = str(root)
-        receipt["verified_roots"].append(root_str)
+    for root in roots:
+        root = Path(root)
+        receipt["verified_roots"].append(str(root))
         if not root.exists():
             errors.append(f"Web root '{root}' does not exist")
             continue
@@ -49,7 +149,7 @@ def check_preflight_web_gate() -> Dict[str, Any]:
             else:
                 receipt["checks"][key] = f"OK ({file_path.stat().st_size} bytes)"
 
-        # 2. Verify vault999_hash in index.html
+        # 2. Verify non-empty index.html (and note optional legacy seal marker without requiring self-seal)
         index_file = root / "index.html"
         index_key = f"{root.name}/index.html"
         if not index_file.exists():
@@ -58,14 +158,26 @@ def check_preflight_web_gate() -> Dict[str, Any]:
         else:
             try:
                 content = index_file.read_text(encoding="utf-8")
-                if "vault999_hash" not in content and "data-vault999" not in content and "SEAL-VAULT999" not in content:
-                    errors.append(f"index.html at {index_file} is missing 'vault999_hash'")
-                    receipt["checks"][f"{index_key}:vault999_hash"] = "MISSING"
+                if not content.strip():
+                    errors.append(f"Empty index.html at {index_file}")
+                    receipt["checks"][index_key] = "EMPTY"
                 else:
-                    receipt["checks"][f"{index_key}:vault999_hash"] = "OK"
+                    receipt["checks"][index_key] = f"OK ({len(content.encode('utf-8'))} bytes)"
+                if (
+                    "vault999_hash" in content
+                    or "data-vault999" in content
+                    or "SEAL-VAULT999" in content
+                ):
+                    receipt["checks"][f"{index_key}:vault999_hash_optional"] = "PRESENT"
+                else:
+                    receipt["checks"][f"{index_key}:vault999_hash_optional"] = "ABSENT_NOT_REQUIRED"
             except Exception as e:
                 errors.append(f"Error reading {index_file}: {e}")
                 receipt["checks"][index_key] = f"ERROR: {e}"
+
+        # 3. Verify authoritative release provenance on the apex root
+        if root.name == "arif" or (root / "build-info.json").exists():
+            _check_apex_provenance(root, receipt, errors)
 
     if errors:
         receipt["status"] = "FAIL"
