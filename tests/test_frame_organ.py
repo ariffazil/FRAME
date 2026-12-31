@@ -95,14 +95,12 @@ async def test_probe_federation_conservation_invariant(monkeypatch):
         if organ == "chron":
             return probe.OrganProbe(organ=organ, port=port, healthy=False, latency_ms=10.0, status="down")
         if organ == "arifflow":
-            return probe.OrganProbe(
-                organ=organ,
-                port=port,
-                healthy=True,
-                latency_ms=5.0,
-                status="ok-v3-vector",
-                details={"fq": {"quotient": 1.0, "verdict": "OPTIMAL"}},
+            arifflow = probe.OrganProbe(
+                organ=organ, port=port, healthy=True, latency_ms=5.0, status="ok-v3-vector"
             )
+            # The raw answer is private since the strict allowlist (#26).
+            arifflow._raw_fq = {"quotient": 1.0, "verdict": "OPTIMAL"}
+            return arifflow
         return probe.OrganProbe(organ=organ, port=port, healthy=True, latency_ms=5.0, status="healthy")
 
     monkeypatch.setattr(probe, "probe_organ", fake_probe)
@@ -144,7 +142,7 @@ def test_fastapi_health_and_baseline(tmp_path, monkeypatch):
         assert len(body["chambers"]) == 9
 
 
-def test_frame_mcp_registers_10_read_only_tools():
+def test_frame_mcp_registers_11_read_only_tools():
     pytest.importorskip("fastmcp")
     mcp_path = Path(__file__).resolve().parent.parent / "mcp" / "frame_mcp_fastmcp.py"
     spec = importlib.util.spec_from_file_location("frame_mcp_fastmcp", mcp_path)

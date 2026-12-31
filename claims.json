@@ -1,26 +1,26 @@
 {
   "repo": "FRAME",
-  "generated_at": "2026-11-18T07:30:00Z",
-  "generator": "frame_witness_align v0.2 (2026-11-18)",
+  "generated_at": "2026-12-28T01:31:00Z",
+  "generator": "frame_witness_align v0.2 (reconciled 2026-12-28)",
   "license_note": "generated artifact — regenerate from live :18085 and :18086/mcp, never hand-invent counts",
   "claims": [
     {
       "claim_id": "surface.tool_count",
       "statement": "Live exposed MCP tool count on :18086/mcp",
-      "value": 10,
+      "value": 11,
       "derivation": "MCP tools/list 127.0.0.1:18086/mcp",
       "evidence_path": "mcp/frame_mcp_fastmcp.py",
       "stability": "runtime-derived",
-      "observed_at": "2026-11-18T07:30:00Z"
+      "observed_at": "2026-12-28T01:31:00Z"
     },
     {
       "claim_id": "surface.tracked_targets",
       "statement": "Federated organs and shared gateways probed by FRAME",
-      "value": 14,
+      "value": 15,
       "derivation": "len(frame_organ.config.ORGAN_PORTS)",
       "evidence_path": "src/frame_organ/config.py",
       "stability": "code-derived",
-      "observed_at": "2026-11-18T07:30:00Z"
+      "observed_at": "2026-12-28T01:31:00Z"
     },
     {
       "claim_id": "docs.readme_tool_claims",
@@ -35,7 +35,8 @@
         "frame_rsi_verify",
         "frame_behavioral_drift",
         "frame_witness",
-        "frame_rejections"
+        "frame_rejections",
+        "frame_witness_action"
       ],
       "derivation": "frame_mcp_fastmcp.py tool list",
       "evidence_path": "README.md",

@@ -149,7 +149,9 @@ def test_report_never_calls_partial_stable():
 
 
 def test_fastmcp_envelope_separates_call_and_coverage():
-    spec = importlib.util.spec_from_file_location("frame_mcp_fastmcp_mod", "/opt/frame/mcp/frame_mcp_fastmcp.py")
+    pytest.importorskip("fastmcp")
+    mcp_path = Path(__file__).resolve().parent.parent / "mcp" / "frame_mcp_fastmcp.py"
+    spec = importlib.util.spec_from_file_location("frame_mcp_fastmcp_mod", mcp_path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     out = mod._attach_evidence_identity(
