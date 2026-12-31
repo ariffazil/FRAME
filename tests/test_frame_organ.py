@@ -95,14 +95,12 @@ async def test_probe_federation_conservation_invariant(monkeypatch):
         if organ == "chron":
             return probe.OrganProbe(organ=organ, port=port, healthy=False, latency_ms=10.0, status="down")
         if organ == "arifflow":
-            return probe.OrganProbe(
-                organ=organ,
-                port=port,
-                healthy=True,
-                latency_ms=5.0,
-                status="ok-v3-vector",
-                details={"fq": {"quotient": 1.0, "verdict": "OPTIMAL"}},
+            arifflow = probe.OrganProbe(
+                organ=organ, port=port, healthy=True, latency_ms=5.0, status="ok-v3-vector"
             )
+            # The raw answer is private since the strict allowlist (#26).
+            arifflow._raw_fq = {"quotient": 1.0, "verdict": "OPTIMAL"}
+            return arifflow
         return probe.OrganProbe(organ=organ, port=port, healthy=True, latency_ms=5.0, status="healthy")
 
     monkeypatch.setattr(probe, "probe_organ", fake_probe)
